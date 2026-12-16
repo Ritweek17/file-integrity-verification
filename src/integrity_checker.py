@@ -66,12 +66,34 @@ def load_baseline(baseline_path: Path) -> dict[str, Any]:
         raise ValueError(f"Baseline file not found: {baseline_path}") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"Baseline file is not valid JSON: {baseline_path}") from exc
-    if data.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(data, dict):
+        raise ValueError("Baseline must be a JSON object.")
+    if type(data.get("schema_version")) is not int or data["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Unsupported or missing baseline schema_version.")
     if data.get("algorithm") != HASH_ALGORITHM:
         raise ValueError("Baseline hash algorithm does not match this tool.")
-    if not isinstance(data.get("files"), dict):
+    files = data.get("files")
+    if not isinstance(files, dict):
         raise ValueError("Baseline is missing a valid 'files' inventory.")
+    for relative_path, record in files.items():
+        if not isinstance(relative_path, str) or not relative_path:
+            raise ValueError("Baseline file paths must be non-empty strings.")
+        if not isinstance(record, dict):
+            raise ValueError(f"Baseline record for {relative_path!r} must be an object.")
+        digest = record.get("sha256")
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+        ):
+            raise ValueError(
+                f"Baseline record for {relative_path!r} must contain a valid SHA-256 digest."
+            )
+        size_bytes = record.get("size_bytes")
+        if type(size_bytes) is not int or size_bytes < 0:
+            raise ValueError(
+                f"Baseline record for {relative_path!r} must contain a non-negative integer size_bytes."
+            )
     return data
 
 
