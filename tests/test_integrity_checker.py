@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import sys
 
@@ -52,6 +54,52 @@ class FileIntegrityTests(unittest.TestCase):
     def test_report_is_valid_json(self):
         summary = self.verify()
         self.assertIn("total_compared", summary)
+
+    def test_non_object_baseline_returns_a_clean_cli_error(self):
+        self.baseline.write_text("[]", encoding="utf-8")
+        stderr = StringIO()
+
+        with redirect_stderr(stderr):
+            exit_code = checker.main([
+                "verify",
+                "--target", str(self.target),
+                "--baseline", str(self.baseline),
+                "--report", str(self.root / "report.json"),
+            ])
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("Baseline must be a JSON object.", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_baseline_requires_an_integer_schema_version(self):
+        for schema_version in (True, 1.0, "1"):
+            with self.subTest(schema_version=schema_version):
+                self.baseline.write_text(
+                    json.dumps({
+                        "schema_version": schema_version,
+                        "algorithm": "sha256",
+                        "files": {},
+                    }),
+                    encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "schema_version"):
+                    checker.load_baseline(self.baseline)
+
+    def test_baseline_rejects_malformed_file_records(self):
+        invalid_records = (
+            {"not-a-digest": {"sha256": "invalid", "size_bytes": 3}},
+            {"missing-size": {"sha256": "a" * 64}},
+            {"negative-size": {"sha256": "a" * 64, "size_bytes": -1}},
+            {"not-an-object": None},
+        )
+        for files in invalid_records:
+            with self.subTest(files=files):
+                self.baseline.write_text(
+                    json.dumps({"schema_version": 1, "algorithm": "sha256", "files": files}),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    checker.load_baseline(self.baseline)
 
 
 if __name__ == "__main__":
